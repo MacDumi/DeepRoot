@@ -139,6 +139,10 @@ controller that registers for Long Idle Time check-ins, so it was polling every
 
 **What your Matter controller sees**
 
+Here is how the sensor looks in Home Assistant once it's paired:
+
+![The DeepRoot sensor's device page in Home Assistant, showing device info, moisture at 56 %, firmware up to date, battery level Normal at 55 % and an Identify button.](images/home_assistant.png)
+
 | Item | Details |
 |---|---|
 | Device type | Matter 1.5 **Soil Sensor** (0x0045) |
