@@ -2,79 +2,177 @@
 
 [![Latest release](https://img.shields.io/github/v/release/MacDumi/DeepRoot?label=release)](https://github.com/MacDumi/DeepRoot/releases/latest)
 
-Replacement firmware for the [Seeed XIAO Soil Moisture Sensor](https://www.seeedstudio.com/XIAO-Soil-Sensor-p-6452.html)
-(XIAO ESP32-C6). It turns the stock ESPHome / Wi-Fi sensor into a
-**Matter soil sensor that talks over Thread** and appears directly in a Matter
-controller such as Home Assistant, with no ESPHome integration and no Wi-Fi.
+DeepRoot is a replacement firmware for the
+[Seeed XIAO Soil Moisture Sensor](https://www.seeedstudio.com/XIAO-Soil-Sensor-p-6452.html)
+(the one built around the XIAO ESP32-C6).
 
-Thread is a low-power mesh radio, so the sensor can sleep between readings and
-stay connected, which Wi-Fi can't do on a battery.
+The stock firmware is ESPHome over Wi-Fi. DeepRoot swaps that for **Matter over
+Thread**. Matter is the smart home standard that Home Assistant, Apple Home and
+Google Home all speak, and Thread is a low-power mesh radio built for small
+battery devices. The result is a sensor that shows up directly in your Matter
+controller, with no ESPHome integration and no Wi-Fi.
 
-> **Before you start:** you need a **Thread border router** and a controller
-> that supports the **Matter 1.5 Soil Sensor** device type. Read
-> [Requirements](#requirements) and [Limitations](#limitations) first.
+The big win is battery life. Measured on a single AA cell in dry soil (the
+worst case):
+
+- **Stock firmware:** about **1 week**
+- **DeepRoot:** about **3 months**
+
+That is roughly 14 times longer. The full numbers are in
+[Battery life](#battery-life) below.
+
+> **Before you start:** you need a **Thread border router** and a Matter
+> controller that supports the **Matter 1.5 Soil Sensor** device type. Please
+> read [What you need](#what-you-need) and
+> [Before you switch](#before-you-switch) first.
 >
-> **Tested with:** Home Assistant (Matter integration) and the OpenThread Border
-> Router only. Other controllers and border routers should work in principle,
-> but they have not been tried.
+> **Tested with:** Home Assistant (Matter integration) and the OpenThread
+> Border Router. Other controllers and border routers should work, but they
+> haven't been tried yet.
 
-**Download the firmware:** [GitHub Releases](https://github.com/MacDumi/DeepRoot/releases)
+**Download:** [GitHub Releases](https://github.com/MacDumi/DeepRoot/releases)
 
 ---
 
 ## Contents
 
+- [Battery life](#battery-life)
 - [Features](#features)
-- [Requirements](#requirements)
-- [Limitations](#limitations)
+- [What you need](#what-you-need)
+- [Before you switch](#before-you-switch)
 - [Getting the firmware](#getting-the-firmware)
-- [Flashing (converting from ESPHome)](#flashing-converting-from-esphome)
-- [Commissioning (adding it to your controller)](#commissioning-adding-it-to-your-controller)
+- [Flashing the sensor](#flashing-the-sensor)
+- [Pairing the sensor](#pairing-the-sensor)
 - [Using the sensor](#using-the-sensor)
 - [Updating the firmware](#updating-the-firmware)
 - [Going back to ESPHome](#going-back-to-esphome)
 - [Troubleshooting](#troubleshooting)
-- [Building from source and customising](#building-from-source-and-customising)
+- [Building from source](#building-from-source)
+
+---
+
+## Battery life
+
+The power drawn from a single AA alkaline cell (about 1.5 V) was measured with
+both firmwares, with the probe in dry soil. Both firmwares report more often
+when the soil is dry, so this is the most demanding situation and the numbers
+below are a **worst case**. In wetter soil both last longer.
+
+| | Stock (Wi-Fi) | DeepRoot (Thread) |
+|---|---|---|
+| Average power | 15.3 mW | 1.08 mW |
+| Average current at 1.5 V | 10.3 mA | 0.72 mA |
+| Energy used per day | 1325 J | 94 J |
+| Energy for one moisture report | 15.4 J | about 0.16 J |
+| Moisture report interval (dry soil) | every 17 min | every 30 min |
+| **Expected life on one AA cell** | **about 7 days** | **about 96 days** |
+
+### Where the savings come from
+
+![Power draw over 54 minutes for both firmwares, on a log scale. The stock firmware sits low and then jumps to over 100 mW for two minutes every 17 minutes. DeepRoot stays at about 1 mW with short, thin spikes.](images/power_timeline.png)
+
+The two firmwares take very different approaches:
+
+- **Stock** goes into deep sleep between readings, where it draws very little
+  (about 0.16 mW, or 105 uA). But every 17 minutes it wakes up, connects to
+  Wi-Fi and **stays awake for about 2 minutes**, drawing 110 to 400 mW the
+  whole time. Those wake-ups account for about 99% of its energy use.
+- **DeepRoot** never fully powers down. It sits in light sleep at about
+  0.97 mW (0.64 mA) so it can stay on the Thread network. Every 2 minutes it
+  briefly checks in with its Thread parent, which costs only a few millijoules.
+  Every 30 minutes it sends a moisture reading, which takes 6 to 8 seconds.
+
+The stock firmware actually sleeps more deeply, but its wake-ups are very
+expensive. Here is one moisture report from each, on the same scale:
+
+![One moisture report from each firmware on the same scale. Stock: two minutes at 100 to 400 mW. DeepRoot: a spike to about 200 mW followed by about 6 seconds of small spikes.](images/wake_zoom.png)
+
+One Wi-Fi report from the stock firmware uses about as much energy as **95**
+DeepRoot reports.
+
+To be fair, the two firmwares don't report at the same rate in dry soil (17
+minutes vs 30 minutes). But even if the stock firmware only reported every 30
+minutes, it would still average about 8.7 mW, which is 8 times more than
+DeepRoot.
+
+About 89% of DeepRoot's energy goes into simply staying asleep, not into the
+radio. That means wetter soil (with fewer reports) only helps DeepRoot a little,
+and lowering that sleep current is the main way to stretch the battery further.
+
+### How long will a battery last?
+
+The board uses a boost converter to turn the 1.5 V from the battery into the
+voltage the ESP32-C6 needs. As the battery runs down, the board keeps drawing
+about the same power (so the current goes up as the voltage goes down). For
+that reason it makes more sense to think of the battery in watt-hours than in
+milliamp-hours.
+
+A good AA alkaline cell holds about 3 Wh in theory. In practice you get less:
+the converter gives up before the cell is completely empty, high current
+pulses reduce the usable capacity, and so does cold weather. The estimates
+below use 2.5 Wh as the typical value, with 2.0 Wh and 3.0 Wh as the low and
+high cases.
+
+| Usable battery energy | Stock | DeepRoot |
+|---|---|---|
+| 2.0 Wh (low) | 5.4 days | 77 days |
+| 2.5 Wh (typical) | 6.8 days | 96 days |
+| 3.0 Wh (high) | 8.1 days | 115 days |
+
+![Expected battery life in dry soil: about 7 days for stock and about 96 days for DeepRoot.](images/battery_life.png)
+
+The real gap is probably a bit bigger than this. The stock firmware pulls about
+70 mA (with frequent jumps to 200 mA) for two minutes at a time, and alkaline
+cells deliver less of their energy at currents like that. DeepRoot draws under
+1 mA almost all the time, which is the easiest load an alkaline cell can have.
+
+**How it was measured:** current, voltage and power at the battery terminals,
+20 samples per second (each one averaged over 50 ms, so short peaks are
+smoothed out but the total energy is still correct). The stock recording ran
+for 54 minutes and the DeepRoot one for 120 minutes. DeepRoot was paired with a
+controller that registers for Long Idle Time check-ins, so it was polling every
+2 minutes (see [Getting the most out of the battery](#getting-the-most-out-of-the-battery)).
 
 ---
 
 ## Features
 
-**What a Matter controller sees**
+**What your Matter controller sees**
 
 | Item | Details |
 |---|---|
 | Device type | Matter 1.5 **Soil Sensor** (0x0045) |
-| Soil moisture | 0-100 %, or *unknown* when the probe reading can't be trusted (probe disconnected, reading far outside the calibrated range) |
-| Battery | Percentage remaining, plus a charge level (*OK* / *Warning* at 35 % or below / *Critical* at 20 % or below) and a *replacement needed* flag at Critical |
-| Identify | The LEDs show a distinctive pattern so you can tell which sensor is which |
-| Device info | Vendor `DIY`, product `Soil Sensor`, hardware `XIAO ESP32-C6`, serial number `SOIL-` + the chip's factory MAC (unique per board) |
-| Firmware updates | Matter OTA (needs an OTA provider, see [Updating](#updating-the-firmware)) |
+| Soil moisture | 0-100%, or *unknown* if the reading can't be trusted (for example, the probe is disconnected or the reading is far outside the calibrated range) |
+| Battery | Percentage left, plus a charge level: *OK*, *Warning* (35% or below) or *Critical* (20% or below). At Critical it also sets a *replacement needed* flag. |
+| Identify | The LEDs blink in a distinctive pattern so you can tell which sensor is which |
+| Device info | Vendor `DIY`, product `Soil Sensor`, hardware `XIAO ESP32-C6`, serial number `SOIL-` followed by the chip's factory MAC (unique to each board) |
+| Firmware updates | Matter OTA (you need an OTA provider, see [Updating](#updating-the-firmware)) |
 
 **On the device**
 
-- **Adaptive measurement schedule:** measures less often when the soil is wet
-  and more often as it dries out (details under [Readings](#readings)).
-- **Only reports real changes:** small fluctuations are not sent, which saves
-  radio time.
-- **Button:** check moisture on the spot, calibrate the probe, or factory reset.
-- **Three LEDs (red, yellow, green):** show moisture, calibration progress and
-  Identify.
-- **On-device calibration:** no tools or apps needed, and the calibration
+- **Smart measurement schedule.** It measures rarely when the soil is wet and
+  more often as it dries out (see [How often it measures](#how-often-it-measures)).
+- **Only sends real changes.** Small wobbles in the reading are ignored, which
+  saves radio time.
+- **A button** to check moisture on the spot, calibrate the probe, or factory
+  reset.
+- **Three LEDs (red, yellow, green)** that show moisture, calibration progress
+  and Identify.
+- **Calibration on the device itself.** No tools or apps needed, and it
   survives a factory reset.
-- **Low-power operation:** the sensor registers as a Matter *Intermittently
-  Connected Device* (ICD, Long Idle Time) and a Thread *sleepy end device*. The
-  radio wakes briefly to poll its Thread parent, and the chip light-sleeps the
-  rest of the time.
-- **Bluetooth only for pairing:** once the sensor is commissioned, Bluetooth
-  stays off on every boot.
+- **Built for low power.** The sensor registers as a Matter *Intermittently
+  Connected Device* (ICD, Long Idle Time) and a Thread *sleepy end device*. In
+  plain terms: the chip spends almost all its time in light sleep, and the
+  radio only wakes up briefly to ask its Thread parent if anything is waiting.
+- **Bluetooth is only used for pairing.** Once the sensor is paired, Bluetooth
+  stays off, even after a restart.
 
 ---
 
-## Requirements
+## What you need
 
-1. **The sensor:** a Seeed XIAO Soil Moisture Sensor (XIAO ESP32-C6). The firmware
-   assumes this pin-out:
+1. **The sensor.** A Seeed XIAO Soil Moisture Sensor (XIAO ESP32-C6). The
+   firmware expects this pin-out:
 
    | Function | Pin |
    |---|---|
@@ -85,117 +183,121 @@ stay connected, which Wi-Fi can't do on a battery.
    | Red / green / yellow LED | GPIO20 / GPIO19 / GPIO18 |
    | RF switch enable / antenna select | GPIO3 / GPIO14 |
 
-2. **A Thread border router** on the same home network as your controller.
-   **Tested:** Home Assistant with the OpenThread Border Router. Untested but
-   expected to work: other Thread border routers such as an Apple TV 4K /
-   HomePod mini or a Google Nest Hub (2nd gen) / Nest Wifi Pro. The sensor also
-   needs a Thread router within radio range. That can be the border router
-   itself or any mains-powered Thread device.
+2. **A Thread border router** on the same home network as your controller. This
+   is the bridge between Thread and your normal network. Tested with Home
+   Assistant and the OpenThread Border Router. Others should work too, such as
+   an Apple TV 4K, a HomePod mini, a Google Nest Hub (2nd gen) or a Nest Wifi
+   Pro, but they haven't been tried. The sensor also needs a Thread router within
+   radio range. That can be the border router itself or any mains-powered
+   Thread device.
 
-3. **A Matter controller that supports the Soil Sensor device type**
-   (introduced in Matter 1.5). **Tested:** Home Assistant's Matter integration.
-   Older controllers may refuse the device or show it without a moisture value.
+3. **A Matter controller that supports the Soil Sensor device type**, which was
+   added in Matter 1.5. Tested with Home Assistant's Matter integration. Older
+   controllers may refuse the device or show it without a moisture value.
 
-4. **A phone with Bluetooth** for commissioning (or a bluetooth-enabled
-   Home Assistant instance). The phone must have your Thread network's credentials.
-   In Home Assistant, sync them from the Companion app. Apple and Google ecosystems
-   sync them on their own.
+4. **A phone with Bluetooth** for pairing (or a Home Assistant machine with
+   Bluetooth). The phone needs to know your Thread network's credentials. With
+   Home Assistant, sync them from the Companion app. Apple and Google phones
+   do this on their own.
 
-5. **For flashing:** a USB-C data cable and either
-   [`esptool`](https://docs.espressif.com/projects/esptool/) (`pip install esptool`)
-   or a Chromium-based browser (Chrome, Edge) for the web flasher.
+5. **For flashing:** a USB-C cable that carries data (not a charge-only one),
+   and either [`esptool`](https://docs.espressif.com/projects/esptool/)
+   (`pip install esptool`) or a Chromium-based browser such as Chrome or Edge
+   for the web flasher.
 
 ---
 
-## Limitations
+## Before you switch
 
 Please read these before converting a sensor.
 
-- **No Wi-Fi, no ESPHome features.** There is no web page, no ESPHome API, no
-  ESPHome OTA and no Wi-Fi fallback. Everything goes through Matter over Thread.
-  To go back you must reflash over USB.
-- **Thread border router required.** Without one the sensor can't reach your
+- **No Wi-Fi and no ESPHome features.** There is no web page, no ESPHome API,
+  no ESPHome OTA and no Wi-Fi fallback. Everything goes through Matter over
+  Thread. To go back, you need to reflash over USB.
+- **You need a Thread border router.** Without one the sensor can't reach your
   network.
 - **Only tested with Home Assistant and the OpenThread Border Router.** Apple
-  Home, Google Home, SmartThings and their border routers have not been tried.
-- **Development certificates and a shared pairing code.** Every unit uses the
-  Matter test vendor ID (0xFFF1 / 0x8000) and the **same** setup code
-  (`20202021`, discriminator `3840`). Controllers will warn about an
-  *uncertified* device, and some need developer options enabled
-  (see [Commissioning](#commissioning-adding-it-to-your-controller)). Because
-  every unit shares one code, **commission units one at a time**, and be aware
-  that anyone nearby could pair a sensor that hasn't been paired yet.
-- **Controller support for soil sensors is new.** Matter 1.5 is recent. Check
-  that your controller lists *Soil Sensor* / soil moisture support.
-- **Commands from the controller are delayed.** To save power the sensor only
-  checks for incoming messages every **2 minutes**, or every **15 s** if your
-  controller doesn't register for Long Idle Time check-ins. Identify, reads and
-  other controller-initiated actions can take that long to arrive. **Press the
-  button once** to make the sensor responsive for a few seconds.
-- **Readings are infrequent by design:** every 8 hours while the soil is wet
-  (see [Readings](#readings)). Press the button for an immediate reading.
-- **An unpaired sensor drains its battery.** Until it is commissioned it keeps
-  Bluetooth advertising running indefinitely, reopening the pairing window
-  every 15 minutes. Commission it soon after inserting batteries, or leave the
-  batteries out until you're ready.
-- **The battery percentage assumes alkaline AA cells.** It is based on an
-  alkaline discharge curve (1.55 V = 100 %, 1.10 V = 0 %). Rechargeable NiMH
-  cells (about 1.2 V) will read low.
-- **OTA rollback needs a recent USB flash.** A failed OTA update rolls back
-  automatically (see [Updating](#over-the-air-matter-ota-keeps-pairing-and-calibration)),
-  but only on sensors whose bootloader supports it. The bootloader is never
-  replaced by OTA, so a sensor flashed with an older release needs one USB
-  flash of a current `_full.bin` to get it.
+  Home, Google Home, SmartThings and their border routers haven't been tried.
+- **Every unit uses test certificates and the same pairing code.** All units
+  use the Matter test vendor ID (0xFFF1 / 0x8000) and the **same** setup code
+  (`20202021`, discriminator `3840`). Your controller will warn you about an
+  *uncertified* device, and some controllers need developer options turned on
+  (see [Pairing the sensor](#pairing-the-sensor)). Because every unit shares
+  one code, **pair them one at a time**. Also keep in mind that anyone nearby
+  could pair a sensor that you haven't paired yet.
+- **Soil sensor support in controllers is new.** Matter 1.5 is recent, so check
+  that your controller lists *Soil Sensor* or soil moisture support.
+- **Commands from the controller are slow to arrive.** To save power the sensor
+  only checks for incoming messages every **2 minutes** (or every **15
+  seconds** if your controller doesn't register for Long Idle Time check-ins).
+  Identify, reads and other actions started from the controller can take that
+  long. **Press the button once** to make the sensor respond quickly for a few
+  seconds.
+- **Readings are infrequent on purpose.** While the soil is wet, the sensor
+  only measures every 8 hours (see [How often it measures](#how-often-it-measures)).
+  Press the button if you want a reading right now.
+- **An unpaired sensor drains its battery.** Until it is paired, it keeps
+  Bluetooth advertising on and reopens the pairing window every 15 minutes.
+  Pair it soon after you put the battery in, or leave the battery out until
+  you are ready.
+- **The battery percentage assumes an alkaline AA cell.** It follows an
+  alkaline discharge curve (1.55 V = 100%, 1.10 V = 0%). A rechargeable NiMH
+  cell (about 1.2 V) will read low.
+- **OTA rollback needs a recent USB flash.** If an OTA update goes wrong, the
+  sensor rolls back on its own (see
+  [Updating](#over-the-air-keeps-pairing-and-calibration)). This only works if
+  the sensor's bootloader supports it. OTA never replaces the bootloader, so a
+  sensor flashed with an older release (0.5 or older) needs one USB flash of a
+  current `_full.bin` first.
 
 ---
 
 ## Getting the firmware
 
-Download the latest release from
-**[GitHub Releases](https://github.com/MacDumi/DeepRoot/releases)**.
-Each release has two files (`<N>` is the firmware version number):
+Grab the latest release from
+**[GitHub Releases](https://github.com/MacDumi/DeepRoot/releases)**. Each
+release has two files (`<N>` is the version number):
 
-| File | Use |
+| File | What it's for |
 |---|---|
-| `matter_soil_sensor_v<N>_full.bin` | Complete flash image. Use this to convert a sensor from ESPHome over USB. |
-| `matter_soil_sensor_v<N>.ota` | Matter OTA update image for a sensor already running this firmware |
+| `matter_soil_sensor_v<N>_full.bin` | The complete flash image. Use this to convert a sensor from ESPHome over USB. |
+| `matter_soil_sensor_v<N>.ota` | An OTA update for a sensor that already runs DeepRoot |
 
-To change settings, see
-[Building from source](#building-from-source-and-customising).
+If you want to change any settings, see [Building from source](#building-from-source).
 
 ---
 
-## Flashing (converting from ESPHome)
+## Flashing the sensor
 
-There are two ways to flash: [esptool](#option-a-esptool) on the command line,
-or the [web flasher](#option-b-web-flasher) in a browser. Both need the board
-in download mode first.
+You can flash with [esptool](#option-a-esptool) on the command line or with
+the [web flasher](#option-b-web-flasher) in your browser. Either way, start by
+putting the board in download mode.
 
-### 1. Put the board in download mode
+### Step 1: put the board in download mode
 
-Connect the XIAO to your computer with a USB-C data cable. The stock ESPHome
-firmware may be in deep sleep, in which case the USB port won't appear. In
-that case:
+Plug the XIAO into your computer with a USB-C data cable. The stock ESPHome
+firmware might be in deep sleep, in which case no USB port shows up. If that
+happens:
 
-1. Hold the **BOOT** button on the XIAO module.
-2. While holding it, plug in USB (or press and release **RESET**).
-3. Release **BOOT**.
+1. Hold down the **BOOT** button on the XIAO module.
+2. While holding it, plug in the USB cable (or press and release **RESET**).
+3. Let go of **BOOT**.
 
 ### Option A: esptool
 
-Install it with `pip install esptool`. The commands use **esptool 5.x**. On
-esptool 4.x replace the dashes with underscores (`chip_id`, `read_flash`,
-`erase_flash`, `write_flash`). The port is `/dev/ttyACM0` on Linux,
-`/dev/cu.usbmodem*` on macOS and `COMx` on Windows.
+Install it with `pip install esptool`. The commands below are for **esptool
+5.x**. On esptool 4.x, replace the dashes with underscores (`chip_id`,
+`read_flash`, `erase_flash`, `write_flash`). The port is `/dev/ttyACM0` on
+Linux, `/dev/cu.usbmodem*` on macOS and `COMx` on Windows.
 
-1. **Check the connection:**
+1. **Check that the board is connected:**
 
    ```bash
    esptool -p /dev/ttyACM0 chip-id
    ```
 
-2. **Back up the ESPHome firmware (recommended).** Keep this file to
-   [go back](#going-back-to-esphome) later.
+2. **Back up the ESPHome firmware (recommended).** Keep this file somewhere
+   safe in case you want to [go back](#going-back-to-esphome) later.
 
    ```bash
    esptool --chip esp32c6 -p /dev/ttyACM0 read-flash 0 0x400000 esphome-backup.bin
@@ -210,42 +312,47 @@ esptool 4.x replace the dashes with underscores (`chip_id`, `read_flash`,
 
 ### Option B: web flasher
 
-Espressif's browser-based flasher, [esptool-js](https://espressif.github.io/esptool-js/),
-needs Chrome, Edge or another Chromium-based browser (it uses Web Serial).
-It cannot make a backup, so use esptool for that if you want one.
+Espressif has a flasher that runs in the browser,
+[esptool-js](https://espressif.github.io/esptool-js/). It needs Chrome, Edge or
+another Chromium-based browser, because it uses Web Serial. It can't make a
+backup, so use esptool for that if you want one.
 
-1. Open <https://espressif.github.io/esptool-js/> and click **Connect**. Pick
+1. Open <https://espressif.github.io/esptool-js/>, click **Connect** and pick
    the XIAO's serial port.
 2. Click **Erase Flash** and wait for it to finish.
-3. In the programming section set the **Flash Address** to `0x0`, choose
-   `matter_soil_sensor_v<N>_full.bin`, and click **Program**.
+3. In the programming section, set **Flash Address** to `0x0`, choose
+   `matter_soil_sensor_v<N>_full.bin` and click **Program**.
 4. Click **Disconnect**.
 
-Erasing (with either option) removes ESPHome's stored settings, such as Wi-Fi
-credentials, so the new firmware starts clean.
+Erasing (with either option) wipes ESPHome's saved settings, like your Wi-Fi
+password, so the new firmware starts from a clean slate.
 
-### 2. Reset and (optionally) watch the log
+### Step 2: restart and check the log (optional)
 
-Press **RESET** or unplug and replug. To see the boot log and the pairing codes,
-open a serial monitor at 115200 baud, for example:
+Press **RESET**, or unplug and plug the board back in. If you want to see the
+boot log and the pairing codes, open a serial monitor at 115200 baud, for
+example:
 
 ```bash
 python -m serial.tools.miniterm /dev/ttyACM0 115200    # pyserial comes with esptool
 ```
 
-or use the **Console** section of the web flasher.
+You can also use the **Console** section of the web flasher.
 
-The log over USB may stop or garble once the sensor starts light-sleeping.
-That is normal and doesn't affect operation. The pairing codes are printed at
-boot.
+Once the sensor starts light-sleeping, the USB log may stop or turn into
+garbage. That's normal and doesn't affect the sensor. The pairing codes are
+printed at boot, before that happens.
 
 ---
 
-## Commissioning (adding it to your controller)
+## Pairing the sensor
+
+Pairing (Matter calls it *commissioning*) is how you add the sensor to your
+controller.
 
 ### Pairing codes
 
-All units share the Matter test credentials:
+Every unit uses the same Matter test credentials:
 
 | | |
 |---|---|
@@ -253,260 +360,270 @@ All units share the Matter test credentials:
 | Manual pairing code | `3497-011-2332` |
 | Setup passcode / discriminator | `20202021` / `3840` |
 
-The boot log prints the same codes, with a link that renders the QR code. You
-can also turn the `MT:` string into a QR code with any QR generator.
+Scan this QR code with your controller app, or type in the manual pairing code:
 
-### Steps
+![Matter pairing QR code for payload MT:Y.K9042C00KA0648G00](images/pairing_qr.png)
 
-#### Home Assistant (tested)
+The boot log prints the same codes, along with a link that shows the QR code.
 
-Tested with Home Assistant's **Matter** integration and the **OpenThread Border
-Router**.
+### Home Assistant (tested)
+
+This is the tested setup: Home Assistant's **Matter** integration with the
+**OpenThread Border Router**.
 
 1. Make sure the Matter integration and the OpenThread Border Router are set up
    and running.
-2. The Matter Server must accept **development certificates**, because this
-   firmware uses the Matter test vendor ID. Enable the test-net DCL option in
-   the Matter Server's configuration.
+2. Allow **development certificates** in the Matter Server, since this firmware
+   uses the Matter test vendor ID. Turn on the test-net DCL option in the
+   Matter Server's configuration.
 3. On your phone, sync the Thread credentials from the Home Assistant Companion
-   app, so the phone can hand them to the sensor. Keep Bluetooth on.
-4. Power the sensor (batteries or USB). An unpaired sensor starts Bluetooth
-   advertising on its own. No button press is needed.
-5. In the Companion app go to **Settings → Devices & services → Add device →
-   Add Matter device**, then enter the manual code. Keep the phone close to the sensor.
-   Alternatively, when using a bluetooth-enabled Home Assistant instance, go to
-   **Matter Server → Commision Nonde → Thread device** and follow the instructions.
-6. The sensor receives the Thread credentials, joins Thread, and is added. When
-   commissioning succeeds, Bluetooth switches off and stays off on later boots.
+   app so the phone can pass them on to the sensor. Leave Bluetooth on. This step
+   is not needed if you plan to use a Buetooth adapter connected directly to
+   your Home Assistant machine.
+4. Power up the sensor (battery or USB). An unpaired sensor starts Bluetooth
+   advertising by itself, so you don't need to press anything.
+5. In the Companion app, go to **Settings > Devices & services > Add device >
+   Add Matter device** and enter the manual pairing code. Keep the phone close
+   to the sensor. If your Home Assistant machine has Bluetooth, you can instead
+   go to **Matter Server > Commission Node > Thread device** and follow the
+   steps there.
+6. The sensor receives the Thread credentials, joins the Thread network and is
+   added to Home Assistant. Once pairing succeeds, Bluetooth turns off and
+   stays off.
 
-#### Other controllers (untested)
+### Other controllers (untested)
 
-The same flow should work with other Matter controllers that support Matter
-1.5 soil sensors: choose *Add device → Matter* and scan the code. Expect an
-**uncertified device** warning. Reportedly:
+The same steps should work with any Matter controller that supports Matter 1.5
+soil sensors: choose *Add device > Matter* and scan the code. Expect a warning
+about an **uncertified device**. Reportedly:
 
 - **Apple Home** shows an "Uncertified Accessory" prompt with an *Add Anyway*
-  option.
+  button.
 - **Google Home** needs a developer project for VID `0xFFF1` / PID `0x8000` in
   the Google Home Developer Console.
 
-These notes are untested; check the controller's documentation if pairing
-stops at the certificate check.
+These notes are untested. If pairing stops at the certificate check, look
+in your controller's documentation for how to allow test devices.
 
-The first moisture and battery values are the ones measured at boot, so they
-appear straight away.
+The first moisture and battery values are taken at boot, so they show up right
+away.
 
-### Adding it to a second controller (multi-admin)
+### Adding it to a second controller
 
-Use the first controller's *share* / *pair with another app* feature. That
-opens a pairing window over the network (Bluetooth is off once paired), and
-the second controller pairs using the code it shows you. The sensor supports
-one Long Idle Time check-in client per controller.
+Use the first controller's *share* or *pair with another app* option. This
+opens a pairing window over the network (Bluetooth is off once the sensor is
+paired), and the second controller pairs with the code it shows you. The sensor
+supports one Long Idle Time check-in client per controller.
 
 ### Removing it
 
-- **Remove it from the controller.** When the last controller removes it, the
-  sensor restarts on its own and goes back into pairing mode.
-- **Or factory reset** with the button (see [Button](#button)).
+- **Remove it from your controller.** When the last controller removes it, the
+  sensor restarts by itself and goes back into pairing mode.
+- **Or do a factory reset** with the button (see [The button](#the-button)).
 
-Both keep the probe calibration.
+Either way, the probe calibration is kept.
 
 ---
 
 ## Using the sensor
 
-### Readings
+### How often it measures
 
-The sensor measures on a schedule that depends on how wet the soil is:
+The sensor measures more often as the soil dries out:
 
-| Soil moisture | Measured every |
+| Soil moisture | Measures every |
 |---|---|
-| above 40 % | 8 hours |
-| 40 % or below (*almost dry*) | 2 hours |
-| 25 % or below (*dry*) | 30 minutes |
+| above 40% | 8 hours |
+| 40% or below (*almost dry*) | 2 hours |
+| 25% or below (*dry*) | 30 minutes |
 | unknown | 2 hours |
 
-- It moves to a faster schedule as soon as a reading crosses a threshold.
-  Moving back to a slower one needs the reading to be 3 points clear of the
-  threshold, so the schedule doesn't flip-flop.
-- Every reading restarts the clock, including one triggered by the button. So
-  after watering, a button press moves it straight back to the 8-hour schedule.
-- A new moisture value is only sent if it differs from the last reported one by
-  **3 points or more**, or changes to or from *unknown*.
-- Battery is checked at boot and then about every 8 hours. A new value is sent
-  if it changes by **5 points or more** or crosses the Warning or Critical level.
-- The controller also receives a keep-alive report from the sensor about once an hour.
+- It speeds up as soon as a reading crosses one of these thresholds. To slow
+  down again, the reading has to be 3 points past the threshold, so the
+  schedule doesn't keep flipping back and forth.
+- Every reading restarts the timer, including one you trigger with the button.
+  So after you water the plant, one button press puts it straight back on the
+  8-hour schedule.
+- A new moisture value is only sent if it is **3 points or more** away from the
+  last one sent, or if it changes to or from *unknown*.
+- The battery is checked at boot and then roughly every 8 hours. A new value is
+  sent if it changes by **5 points or more**, or if it crosses the Warning or
+  Critical level.
+- The sensor also sends your controller a keep-alive report about once an hour.
 
-### Button
+### The button
 
-| Gesture | Action |
+| What you do | What happens |
 |---|---|
-| **Single short press** | Takes a moisture reading immediately and reports it. Shows the result on the LEDs for 1 s. Wakes the sensor for a few seconds so pending controller actions arrive quickly. |
-| **Three short presses** (each under 1 s, gaps under 0.5 s) | Starts [probe calibration](#calibrating-the-probe) |
-| **Hold for 5 s** | **Factory reset:** removes all controllers and Thread credentials, then restarts into pairing mode. The probe calibration is kept. |
+| **Press once** | Takes a moisture reading right away and sends it. The result shows on the LEDs for 1 second. The sensor also stays awake for a few seconds so any waiting controller actions come through quickly. |
+| **Press three times quickly** (each press under 1 s, gaps under 0.5 s) | Starts [probe calibration](#calibrating-the-probe) |
+| **Hold for 5 seconds** | **Factory reset.** Removes all controllers and Thread credentials, then restarts in pairing mode. The probe calibration is kept. |
 
-A single press is recognised half a second after release (once it's clear no
-second press follows), and the reading then takes about a second.
+A single press is recognized half a second after you let go (to make sure no
+second press is coming), and the reading itself takes about a second.
 
-### LEDs
+### The LEDs
 
-| Pattern | Meaning |
+| What you see | What it means |
 |---|---|
-| Red, solid 1 s | Moisture reading: **dry** (25 % or below) |
-| Yellow, solid 1 s | Moisture reading: **almost dry** (26-40 %) |
-| Green, solid 1 s | Moisture reading: **OK** (above 40 %) |
-| *(nothing after a press)* | Reading unknown. Check the probe or calibrate. |
-| Red flashing | Calibration: insert probe in **dry** soil |
-| Green flashing | Calibration: insert probe in **wet** soil |
+| Red, on for 1 s | Moisture reading: **dry** (25% or below) |
+| Yellow, on for 1 s | Moisture reading: **almost dry** (26-40%) |
+| Green, on for 1 s | Moisture reading: **OK** (above 40%) |
+| Nothing after a button press | The reading is unknown. Check the probe or calibrate it. |
+| Red flashing | Calibration: put the probe in **dry** soil |
+| Green flashing | Calibration: put the probe in **wet** soil |
 | Two quick green flashes | Calibration saved |
-| Two quick red flashes | Calibration rejected; previous one kept |
-| Red → yellow → green cycling | **Identify** requested by a controller |
+| Two quick red flashes | Calibration rejected, the previous one is kept |
+| Red, yellow, green in a loop | A controller asked the sensor to **Identify** itself |
 
-The LEDs are otherwise off to save power. There is no LED indication for
-pairing, connection state or factory reset.
+The rest of the time the LEDs stay off to save power. There is no LED signal
+for pairing, connection status or factory reset.
 
 ### Calibrating the probe
 
-The firmware ships with generic values (dry 2600 mV, wet 1100 mV). Calibrate
-each sensor in the soil you actually use for accurate percentages:
+Out of the box the firmware uses generic values (dry 2600 mV, wet 1100 mV). For
+accurate percentages, calibrate each sensor in the soil you actually use:
 
-1. Prepare some **completely dry** soil and some **fully wet** soil.
+1. Get some **completely dry** soil and some **fully wet** soil ready.
 2. **Press the button three times** quickly.
-3. **Red flashes for 10 s:** put the probe into the dry soil up to its depth
-   mark. Keep it still.
-4. Red stops. After 3 s of settling the dry reading is taken.
-5. **Green flashes for 10 s:** move the probe into the wet soil.
-6. Green stops. After 3 s the wet reading is taken.
-7. **Two green flashes:** calibration saved, and a fresh reading is reported
-   straight away with it. **Two red flashes:** rejected, usually because the
-   steps were swapped or both readings were too similar (they must differ by
-   at least 200 mV). The previous calibration stays in use.
+3. **Red flashes for 10 seconds.** Push the probe into the dry soil up to its
+   depth mark and hold it still.
+4. Red stops. After 3 seconds of settling, the dry reading is taken.
+5. **Green flashes for 10 seconds.** Move the probe into the wet soil.
+6. Green stops. After 3 seconds, the wet reading is taken.
+7. **Two green flashes** mean the calibration was saved, and a fresh reading is
+   sent right away. **Two red flashes** mean it was rejected, usually because
+   the dry and wet steps were swapped or the two readings were too close
+   (they need to be at least 200 mV apart). The previous calibration stays in
+   use.
 
-Calibration is stored on the sensor and survives factory resets, OTA updates
-and application-only USB updates. Flashing the `_full.bin` image or erasing the
-flash removes it. Readings more than 400 mV outside
-the calibrated range are reported as *unknown*.
+The calibration is stored on the sensor. It survives factory resets, OTA
+updates and app-only USB updates, but flashing the `_full.bin` image or erasing
+the flash wipes it. Readings more than 400 mV outside the calibrated range are
+reported as *unknown*.
 
 ### Identify
 
-When a controller asks the sensor to identify itself (usually during setup), the
-LEDs cycle red → yellow → green → off. Identify takes priority over the
-moisture display, and calibration takes priority over both. To save battery the
-LEDs stop after 30 s however long the controller asked for.
+When a controller asks the sensor to identify itself (usually during setup),
+the LEDs cycle red, yellow, green, off. Identify takes priority over the
+moisture display, and calibration takes priority over both. To save battery,
+the LEDs stop after 30 seconds no matter how long the controller asked for.
 
 If the sensor is idle, the request can take up to 2 minutes to arrive (see
-[Limitations](#limitations)). Press the button once first, then use Identify in
-the app.
+[Before you switch](#before-you-switch)). Press the button once first, then
+use Identify in the app.
 
-### Battery life tips
+### Getting the most out of the battery
 
-- Commission the sensor soon after powering it, since an unpaired sensor keeps
-  Bluetooth running.
-- Battery use is much lower if your controller registers for **Long Idle Time
-  check-ins**. The sensor then polls every 2 minutes instead of every 15 s.
-  Whether this happens depends on the controller, not on the sensor. You can see
-  the current mode in the ICD Management cluster (`OperatingMode`, endpoint 0)
-  using a Matter developer tool.
-- Keep the sensor within good range of a Thread router. Weak links cost
-  retransmissions.
-- Don't judge battery life while USB is connected.
+- Pair the sensor soon after powering it up. An unpaired sensor keeps Bluetooth
+  running.
+- Battery life is much better if your controller registers for **Long Idle Time
+  check-ins**. The sensor then checks for messages every 2 minutes instead of
+  every 15 seconds. Whether this happens is up to the controller, not the
+  sensor. You can check the current mode in the ICD Management cluster
+  (`OperatingMode`, endpoint 0) with a Matter developer tool.
+- Keep the sensor in good range of a Thread router. A weak link means more
+  retries, and every retry costs power.
+- Don't judge battery life while USB is plugged in.
 
 ---
 
 ## Updating the firmware
 
-### Over the air (Matter OTA), keeps pairing and calibration
+### Over the air (keeps pairing and calibration)
 
 The sensor checks for updates through Matter. Download the `.ota` file from
-[Releases](https://github.com/MacDumi/DeepRoot/releases); you also need an
-**OTA provider** to serve it.
+[Releases](https://github.com/MacDumi/DeepRoot/releases). You also need an
+**OTA provider**, a Matter tool that offers the update file to the sensor.
 
-An update is only offered if its version number is **higher** than the one on
-the sensor. The sensor restarts into the new firmware and keeps its pairing and
-calibration.
+An update is only accepted if its version number is **higher** than the one
+already on the sensor. The sensor restarts into the new firmware and keeps its
+pairing and calibration.
 
-**Automatic rollback.** New firmware starts on trial:
+**Automatic rollback.** New firmware starts out on probation:
 
 - It is kept once the sensor has stayed connected to Thread for 1 minute.
-- If it crashes or restarts before then, or isn't connected within
-  15 minutes, the sensor goes back to the previous firmware on its own.
-- If your Thread network happens to be down during those 15 minutes, a good
-  update is rolled back too. Your OTA provider will offer it again later.
+- If it crashes or restarts before that, or can't connect within 15 minutes,
+  the sensor switches back to the previous firmware by itself.
+- If your Thread network happens to be down during those 15 minutes, even a
+  good update gets rolled back. Your OTA provider will offer it again later.
 
-Rollback needs a bootloader that supports it; see [Limitations](#limitations).
+Rollback needs a bootloader that supports it, see
+[Before you switch](#before-you-switch).
 
-### Over USB, starts fresh
+### Over USB (starts fresh)
 
-Flash the new `_full.bin` exactly as in
-[Flashing](#flashing-converting-from-esphome). The full image overwrites the
-stored data, so pairing **and calibration** are lost: remove the sensor from
-your controller, then commission and calibrate it again.
+Flash the new `_full.bin` exactly as described in
+[Flashing the sensor](#flashing-the-sensor). The full image overwrites
+everything stored on the sensor, so you lose both the pairing **and the
+calibration**. Remove the sensor from your controller first, then pair and
+calibrate it again afterwards.
 
 Because the sensor sleeps, the USB port may not respond. Use the BOOT/RESET
-sequence from [step 1](#1-put-the-board-in-download-mode).
+trick from [step 1](#step-1-put-the-board-in-download-mode).
 
 ---
 
 ## Going back to ESPHome
 
 1. Remove the sensor from your Matter controller.
-2. Put the board in [download mode](#1-put-the-board-in-download-mode).
+2. Put the board in [download mode](#step-1-put-the-board-in-download-mode).
 3. Restore your backup, either with esptool:
 
    ```bash
    esptool --chip esp32c6 -p /dev/ttyACM0 write-flash 0x0 esphome-backup.bin
    ```
 
-   or with the [web flasher](https://espressif.github.io/esptool-js/): Flash
-   Address `0x0`, file `esphome-backup.bin`. Without a backup, install a fresh
-   ESPHome build with the ESPHome tools.
+   or with the [web flasher](https://espressif.github.io/esptool-js/) (Flash
+   Address `0x0`, file `esphome-backup.bin`). If you don't have a backup,
+   install a fresh ESPHome build using the ESPHome tools.
 
 ---
 
 ## Troubleshooting
 
-| Symptom | Things to check |
+| Problem | What to check |
 |---|---|
-| USB port doesn't appear | Use a data cable (not charge-only). Use the BOOT/RESET sequence to force download mode. |
-| Web flasher shows no port | Use Chrome or Edge. Close any other program (serial monitor, esptool) that has the port open. |
-| Controller can't find the sensor | It must be unpaired. Paired sensors keep Bluetooth off; factory reset it (hold button 5 s). Keep the phone close. Make sure no other unpaired unit is advertising, since they share one code. |
-| Pairing stops at the certificate check | Enable development/test certificates in your controller (see [Steps](#steps)). |
-| Pairing stops while joining the network | Check the Thread border router is online and the phone has the Thread credentials. |
-| Moisture shows *unknown* | Check the probe is fully inserted and connected. Calibrate it. |
-| Moisture value seems wrong or never reaches 0 / 100 % | Calibrate it in your own soil. |
-| Battery % low with fresh rechargeable cells | Expected: the curve is for alkaline cells. |
-| Controller actions are slow | Normal for a sleepy device; press the button once first. |
-| Device drops off the network | Check distance to the nearest Thread router and which antenna is selected. |
-| Serial log stops after a while | Normal: the USB log pauses while the chip sleeps. |
-| Sensor keeps resetting / loses pairing | The button may be stuck or wet. |
+| No USB port shows up | Make sure the cable carries data (not charge-only). Use the BOOT/RESET trick to force download mode. |
+| The web flasher shows no port | Use Chrome or Edge. Close any other program that has the port open (a serial monitor or esptool). |
+| The controller can't find the sensor | The sensor must be unpaired. A paired sensor keeps Bluetooth off, so factory reset it (hold the button for 5 seconds). Keep the phone close. Make sure no other unpaired unit is advertising at the same time, since they all share one code. |
+| Pairing stops at the certificate check | Allow development/test certificates in your controller (see [Pairing the sensor](#pairing-the-sensor)). |
+| Pairing stops while joining the network | Check that the Thread border router is online and that your phone has the Thread credentials. |
+| Moisture shows *unknown* | Check that the probe is pushed in all the way and connected. Calibrate it. |
+| The moisture value looks wrong, or never reaches 0% or 100% | Calibrate it in your own soil. |
+| Battery% is low with a fresh rechargeable cell | That's expected, the curve is made for alkaline cells. |
+| Controller actions are slow | Normal for a sleepy device. Press the button once first. |
+| The sensor drops off the network | Check the distance to the nearest Thread router and which antenna is selected. |
+| The serial log stops after a while | Normal, the USB log pauses while the chip sleeps. |
+| The sensor keeps resetting or losing its pairing | The button may be stuck or wet. |
 
 ---
 
-## Building from source and customising
+## Building from source
 
-Only needed if you want to change a setting. The release images use the
-defaults below.
+You only need this if you want to change a setting. The release images use the
+defaults listed below.
 
-### Settings
+### Settings you can change
 
-Most settings live in [`main/app_config.h`](main/app_config.h).
+Most settings are in [`main/app_config.h`](main/app_config.h).
 
 | Setting | Default | What it does |
 |---|---|---|
-| `main/antenna.cpp`, level written to `kAntennaSelectGpio` | `1`: external (u.FL) | Write `0` to use the on-board antenna |
+| `main/antenna.cpp`, the level written to `kAntennaSelectGpio` | `1`: external (u.FL) | Write `0` to use the on-board antenna |
 | `radio::kThreadTxPowerDbm` | 8 dBm | Thread transmit power |
-| `measure::kDryPercent` / `kAlmostDryPercent` | 25 / 40 % | Thresholds for the measurement schedule and LED colours |
-| `measure::kIntervalNormal` / `AlmostDry` / `Dry` | 8 h / 2 h / 30 min | Measurement intervals |
-| `measure::kMoistureDeadbandPercent` | 3 | Minimum change before a new moisture value is reported |
-| `icd::kIcdSlowPollMs` | 120 s | How often the sensor checks for messages when idle (longer saves battery but delays controller actions) |
-| `icd::kIcdIdleModeSec` | 1 h | Check-in / keep-alive interval |
-| `battery::kCurve`, `kBatteryWarningPercent`, `kBatteryCriticalPercent` | alkaline AA, 35 / 20 % | Battery percentage curve and alert levels |
-| `button::kLongHoldMs` | 5 s | Factory-reset hold time |
-| `display::kIdentifyMaxMs` | 30 s | Maximum Identify LED time |
+| `measure::kDryPercent` / `kAlmostDryPercent` | 25 / 40% | Thresholds for the measurement schedule and the LED colors |
+| `measure::kIntervalNormal` / `AlmostDry` / `Dry` | 8 h / 2 h / 30 min | How often it measures |
+| `measure::kMoistureDeadbandPercent` | 3 | Smallest change that gets sent as a new moisture value |
+| `icd::kIcdSlowPollMs` | 120 s | How often the sensor checks for messages when idle. Longer saves battery but makes controller actions slower. |
+| `icd::kIcdIdleModeSec` | 1 h | Check-in and keep-alive interval |
+| `battery::kCurve`, `kBatteryWarningPercent`, `kBatteryCriticalPercent` | alkaline AA, 35 / 20% | Battery percentage curve and alert levels |
+| `button::kLongHoldMs` | 5 s | How long to hold the button for a factory reset |
+| `display::kIdentifyMaxMs` | 30 s | Longest time the Identify LEDs stay on |
 
 The firmware version is set in `sdkconfig.defaults`
-(`CONFIG_DEVICE_SOFTWARE_VERSION_NUMBER`, `CONFIG_APP_PROJECT_VER`). Raise
-both for an OTA update to be offered.
+(`CONFIG_DEVICE_SOFTWARE_VERSION_NUMBER` and `CONFIG_APP_PROJECT_VER`). Raise
+both if you want an OTA update to be offered.
 
 ### Building
 
@@ -521,14 +638,15 @@ make full BACKEND=idf      # builds with ESP-IDF (sources ~/esp/esp-idf-v5.4.1/e
                            # override with IDF_EXPORT=/path/to/export.sh)
 ```
 
-The first build downloads the Matter SDK and takes a while. The output in
-`dist/` has the same two files as a release, and the OTA image's vendor ID,
-product ID and version are taken from the build automatically.
+The first build downloads the Matter SDK, so it takes a while. The `dist/`
+folder ends up with the same two files as a release, and the vendor ID,
+product ID and version in the OTA image are taken from the build
+automatically.
 
 - If you change `sdkconfig.defaults`, **delete `sdkconfig.xiao_soil_sensor`**
   (PlatformIO) or `sdkconfig` (ESP-IDF) before rebuilding. Otherwise the old
-  generated configuration silently wins. `make` warns if the version numbers
-  disagree.
-- To update a sensor over USB **without** losing pairing and calibration, use
-  `pio run -t upload` (or `idf.py flash`). These write the bootloader, partition
-  table and application but leave the stored data alone.
+  generated config quietly wins. `make` warns you if the version numbers don't
+  match.
+- To update a sensor over USB **without** losing its pairing and calibration,
+  use `pio run -t upload` (or `idf.py flash`). These write the bootloader,
+  partition table and app, but leave the stored data alone.
