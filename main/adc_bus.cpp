@@ -63,4 +63,18 @@ void close(void)
     xSemaphoreGive(s_lock);
 }
 
+esp_err_t acquire(void)
+{
+    if (s_lock == nullptr) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    return ESP_OK;
+}
+
+void release(void)
+{
+    xSemaphoreGive(s_lock);
+}
+
 }  // namespace adc_bus

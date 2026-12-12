@@ -13,6 +13,7 @@
 #include <hal/gpio_types.h>
 #include <hal/ledc_types.h>
 #include <sdkconfig.h>
+#include <soc/soc_caps.h>
 
 namespace app_config {
 
@@ -322,9 +323,40 @@ inline constexpr CurvePoint kCurve[] = {
 inline constexpr int kOversampleCount = 10;
 inline constexpr uint32_t kSampleIntervalUs = 200;
 
+/* ---- Voltage under load ---------------------------------------------------
+ *
+ * Once per battery reading the ADC runs in continuous (DMA) mode for a short
+ * window while the firmware sends one Thread data poll, so the cell is sampled
+ * during the transmission rather than at rest. A worn alkaline cell can read
+ * fine at rest and still sag far enough during a transmit burst to brown the
+ * board out; the dip is what predicts that.
+ *
+ * A data poll is about 0.5-0.8 ms on air. At kLoadSampleHz each burst spans
+ * 10-16 samples; the minimum is taken over kLoadBlockSamples-sample averages
+ * (200 us) so a single noisy sample cannot trigger a warning.
+ */
+inline constexpr uint32_t kLoadSampleHz = 20000;
+inline constexpr uint32_t kLoadFrameBytes = 512;   // 128 samples = 6.4 ms per read
+inline constexpr uint32_t kLoadPoolBytes = 8192;   // driver-side buffer, ~100 ms of samples
+inline constexpr uint32_t kLoadBaselineMs = 10;    // ADC warm-up before the poll; samples discarded
+inline constexpr uint32_t kLoadWindowMs = 150;     // sampling after the poll: CSMA backoff + TX + ACK
+inline constexpr uint32_t kLoadReadTimeoutMs = 20;
+inline constexpr uint32_t kLoadBlockSamples = 4;
+/* Fewer usable samples than this means the capture did not run properly. */
+inline constexpr uint32_t kLoadMinSamples = 1000;
+inline constexpr TickType_t kLoadOtLockTimeout = pdMS_TO_TICKS(50);
+
+static_assert(kLoadFrameBytes % SOC_ADC_DIGI_DATA_BYTES_PER_CONV == 0,
+              "conversion frame must hold whole samples");
+static_assert(kLoadSampleHz >= SOC_ADC_SAMPLE_FREQ_THRES_LOW &&
+                  kLoadSampleHz <= SOC_ADC_SAMPLE_FREQ_THRES_HIGH,
+              "sample rate outside what the ADC supports");
+
 /* Thresholds for the coarse PowerSource attributes (BatChargeLevel and
- * BatReplacementNeeded) derived from the percentage. On kCurve, warning is
- * ~1.22 V and critical ~1.17 V under load. */
+ * BatReplacementNeeded), applied to the reported percentage. That percentage
+ * is kCurve of the lowest voltage measured: the dip during the transmission
+ * when the capture ran, else the voltage at rest. On kCurve, warning is
+ * ~1.22 V and critical ~1.17 V. */
 inline constexpr uint8_t kBatteryWarningPercent = 35;
 inline constexpr uint8_t kBatteryCriticalPercent = 20;
 

@@ -168,8 +168,9 @@ nullable<uint8_t> update_moisture(void)
 
 static void update_battery(void)
 {
-    /* read_percent() logs the cell millivolts */
-    nullable<uint8_t> percent = battery::read_percent();
+    /* read_percent() logs the cell millivolts, at rest and under load. Under
+     * load sends one Thread data poll; Thread is up by the time this task runs. */
+    nullable<uint8_t> percent = battery::read_percent(true);
 
     if (percent.is_null()) {
         ESP_LOGW(TAG, "battery unknown");
