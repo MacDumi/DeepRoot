@@ -30,7 +30,8 @@ That is roughly 14 times longer. The full numbers are in
 > Border Router. Other controllers and border routers should work, but they
 > haven't been tried yet.
 
-**Download:** [GitHub Releases](https://github.com/MacDumi/DeepRoot/releases)
+**Download:** [GitHub Releases](https://github.com/MacDumi/DeepRoot/releases) ·
+**Flash in your browser:** [DeepRoot web flasher](https://macdumi.github.io/DeepRoot/)
 
 ---
 
@@ -205,9 +206,10 @@ Here is how the sensor looks in Home Assistant once it's paired:
    do this on their own.
 
 5. **For flashing:** a USB-C cable that carries data (not a charge-only one),
-   and either [`esptool`](https://docs.espressif.com/projects/esptool/)
-   (`pip install esptool`) or a Chromium-based browser such as Chrome or Edge
-   for the web flasher.
+   and either a Chromium-based browser such as Chrome or Edge for the
+   [web flasher](https://macdumi.github.io/DeepRoot/), or
+   [`esptool`](https://docs.espressif.com/projects/esptool/)
+   (`pip install esptool`).
 
 ---
 
@@ -273,9 +275,10 @@ If you want to change any settings, see [Building from source](#building-from-so
 
 ## Flashing the sensor
 
-You can flash with [esptool](#option-a-esptool) on the command line or with
-the [web flasher](#option-b-web-flasher) in your browser. Either way, start by
-putting the board in download mode.
+The easiest way is the [DeepRoot web flasher](#option-a-deeproot-web-flasher)
+in your browser. You can also use [esptool](#option-b-esptool) on the command
+line or [any other flasher](#option-c-another-web-flasher) that supports the
+ESP32-C6. Whichever you pick, start by putting the board in download mode.
 
 ### Step 1: put the board in download mode
 
@@ -287,7 +290,27 @@ happens:
 2. While holding it, plug in the USB cable (or press and release **RESET**).
 3. Let go of **BOOT**.
 
-### Option A: esptool
+### Option A: DeepRoot web flasher
+
+The [DeepRoot web flasher](https://macdumi.github.io/DeepRoot/) runs in your
+browser and flashes the file you downloaded from Releases, so you can pick any
+version. It needs a desktop version of Chrome, Edge or another Chromium-based
+browser, because it uses Web Serial. The firmware file stays on your computer.
+
+1. Download `matter_soil_sensor_v<N>_full.bin` from
+   [Releases](https://github.com/MacDumi/DeepRoot/releases).
+2. Open <https://macdumi.github.io/DeepRoot/> and choose that file. The page
+   checks that it is a full ESP32-C6 image, so it will refuse the `.ota` file.
+3. Click **Connect** and pick the XIAO's serial port.
+4. **Back up the ESPHome firmware (recommended):** click **Save backup**. It
+   reads the whole 4 MB flash and saves it as a `.bin` file. Keep this file
+   somewhere safe in case you want to [go back](#going-back-to-esphome) later.
+5. Leave **Erase the whole flash first** ticked and click **Flash firmware**.
+
+When it's done, the board restarts and the page shows its serial log, with the
+pairing codes.
+
+### Option B: esptool
 
 Install it with `pip install esptool`. The commands below are for **esptool
 5.x**. On esptool 4.x, replace the dashes with underscores (`chip_id`,
@@ -314,12 +337,10 @@ Linux, `/dev/cu.usbmodem*` on macOS and `COMx` on Windows.
    esptool --chip esp32c6 -p /dev/ttyACM0 write-flash 0x0 matter_soil_sensor_v<N>_full.bin
    ```
 
-### Option B: web flasher
+### Option C: another web flasher
 
-Espressif has a flasher that runs in the browser,
-[esptool-js](https://espressif.github.io/esptool-js/). It needs Chrome, Edge or
-another Chromium-based browser, because it uses Web Serial. It can't make a
-backup, so use esptool for that if you want one.
+Any other flasher that supports the ESP32-C6 works too, for example Espressif's
+[esptool-js](https://espressif.github.io/esptool-js/):
 
 1. Open <https://espressif.github.io/esptool-js/>, click **Connect** and pick
    the XIAO's serial port.
@@ -328,12 +349,13 @@ backup, so use esptool for that if you want one.
    `matter_soil_sensor_v<N>_full.bin` and click **Program**.
 4. Click **Disconnect**.
 
-Erasing (with either option) wipes ESPHome's saved settings, like your Wi-Fi
+Erasing (with any option) wipes ESPHome's saved settings, like your Wi-Fi
 password, so the new firmware starts from a clean slate.
 
 ### Step 2: restart and check the log (optional)
 
-Press **RESET**, or unplug and plug the board back in. If you want to see the
+The DeepRoot web flasher restarts the board for you. With esptool or another
+flasher, press **RESET**, or unplug and plug the board back in. If you want to see the
 boot log and the pairing codes, open a serial monitor at 115200 baud, for
 example:
 
@@ -341,7 +363,9 @@ example:
 python -m serial.tools.miniterm /dev/ttyACM0 115200    # pyserial comes with esptool
 ```
 
-You can also use the **Console** section of the web flasher.
+The DeepRoot web flasher opens the log by itself after flashing. You can also
+open it later with **Open serial log**, or use the **Console** section of
+esptool-js.
 
 Once the sensor starts light-sleeping, the USB log may stop or turn into
 garbage. That's normal and doesn't affect the sensor. The pairing codes are
@@ -578,9 +602,10 @@ trick from [step 1](#step-1-put-the-board-in-download-mode).
    esptool --chip esp32c6 -p /dev/ttyACM0 write-flash 0x0 esphome-backup.bin
    ```
 
-   or with the [web flasher](https://espressif.github.io/esptool-js/) (Flash
-   Address `0x0`, file `esphome-backup.bin`). If you don't have a backup,
-   install a fresh ESPHome build using the ESPHome tools.
+   or with the [DeepRoot web flasher](https://macdumi.github.io/DeepRoot/): choose your backup
+   file, connect and click **Flash firmware** with the erase box ticked. Any
+   other web flasher works too (Flash Address `0x0`). If you don't have a
+   backup, install a fresh ESPHome build using the ESPHome tools.
 
 ---
 
