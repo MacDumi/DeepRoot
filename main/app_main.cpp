@@ -65,11 +65,6 @@ static void configure_power_management(void)
 #endif
 }
 
-static void on_calibration_saved(void)
-{
-    measurement::update_moisture();
-}
-
 /* Runs on the button task. */
 static void on_button_gesture(button::gesture g)
 {
@@ -86,7 +81,7 @@ static void on_button_gesture(button::gesture g)
 
     case button::gesture::MULTI_PRESS:
         ESP_LOGI(TAG, "probe calibration requested");
-        calibration::start(on_calibration_saved);
+        calibration::start(nullptr);
         break;
 
     case button::gesture::LONG_HOLD: {
