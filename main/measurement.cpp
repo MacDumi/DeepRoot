@@ -193,8 +193,15 @@ static void update_battery(void)
 static void measure_task(void *arg)
 {
     /* Elapsed-time gate rather than a loop counter, so the moisture interval
-     * changing with the tier cannot silently rescale the battery cadence. */
-    TickType_t last_battery = xTaskGetTickCount();
+     * changing with the tier cannot silently rescale the battery cadence.
+     *
+     * Counted from the same tick as the first wait: start() published the boot
+     * battery reading then. A later tick (this task's start) would make the
+     * first check fall a few ticks short of kBatteryInterval and slip a whole
+     * cycle, since the check now runs at the very start of the cycle. */
+    xSemaphoreTake(s_moisture_lock, portMAX_DELAY);
+    TickType_t last_battery = s_last_reading_at;
+    xSemaphoreGive(s_moisture_lock);
 
     for (;;) {
         /* Wait first: app_main() already measured before the radios came up
@@ -213,13 +220,17 @@ static void measure_task(void *arg)
             continue;
         }
 
-        measure_moisture(false);
-
+        /* Battery before moisture, while the radio is idle. A moisture report
+         * puts the node in ICD active mode (fast polls, retransmissions, acks),
+         * and a capture overlapping that sees a deeper dip than one taken
+         * alone, so the reading would depend on whether moisture changed. */
         const TickType_t now = xTaskGetTickCount();
         if ((now - last_battery) >= kBatteryInterval) {
             last_battery = now;
             update_battery();
         }
+
+        measure_moisture(false);
     }
 }
 

@@ -96,8 +96,9 @@ inline constexpr TickType_t kIntervalAlmostDry = minutes_to_ticks(1);
 inline constexpr TickType_t kIntervalDry = minutes_to_ticks(1);
 #endif
 
-/* Battery cadence. Checked after each moisture reading, so in the normal tier
- * the effective interval is the 8 h measurement interval. */
+/* Battery cadence. Checked at the start of each measurement cycle, before the
+ * moisture reading and its report, so in the normal tier the effective
+ * interval is the 8 h measurement interval. */
 inline constexpr TickType_t kBatteryInterval = minutes_to_ticks(8 * 60);
 
 /* Reporting deadbands, in percentage points. */
